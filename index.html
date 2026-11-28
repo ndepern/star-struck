@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Constellation Goldie</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IM+Fell+English:ital@0;1&family=IM+Fell+English+SC&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* layout: one full-screen antique star chart. title top-left, the chart's rings and stars in the middle,
+     a sentence along the bottom that fills in one word per star joined. */
+  --night:#0C1233;
+  --deep:#070A22;
+  --gold:#E9B949;
+  --gold-soft:#F6DC97;
+  --cream:#F2E8CF;
+  --dim:#8F93B8;
+  --serif:"IM Fell English","Hoefler Text","Baskerville","Georgia",serif;
+  --caps:"IM Fell English SC","Hoefler Text","Baskerville","Georgia",serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--deep);color:var(--cream);font-family:var(--serif);overflow:hidden;
+  -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.sky{position:relative;height:100%;width:100%;overflow:hidden;touch-action:none;
+  background:radial-gradient(120% 90% at 50% 52%,#161E55 0%,var(--night) 45%,var(--deep) 100%)}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+header{position:absolute;left:0;top:0;padding:22px 22px 0;max-width:460px;display:flex;flex-direction:column;gap:6px;pointer-events:none}
+.kicker{font-family:var(--caps);font-size:14px;letter-spacing:2.2px;color:var(--gold)}
+h1{font-weight:400;font-style:italic;font-size:clamp(31px,9.2vw,48px);line-height:1;text-wrap:balance;transition:color .8s,letter-spacing .8s}
+.found h1{color:var(--gold-soft);font-style:normal;font-family:var(--caps);letter-spacing:3px;font-size:clamp(44px,14vw,72px)}
+.sub{font-size:clamp(17px,4.8vw,20px);line-height:1.2;color:var(--dim);max-width:30ch}
+.found .sub{color:var(--cream);font-style:italic}
+.foot{position:absolute;left:0;right:0;bottom:0;padding:0 22px 24px;display:flex;flex-direction:column;gap:8px;pointer-events:none;max-width:520px}
+.line{font-style:italic;font-size:clamp(25px,7.4vw,36px);line-height:1.08;display:flex;flex-wrap:wrap;gap:2px 9px}
+.line span{color:transparent;border-bottom:1.5px dotted rgba(233,185,73,.55);transition:color .5s,border-color .5s,text-shadow .5s}
+.line span.on{color:var(--cream);border-bottom-color:transparent;text-shadow:0 0 14px rgba(246,220,151,.55)}
+.wish{font-family:var(--caps);font-size:13.5px;letter-spacing:2px;color:var(--gold);opacity:0;transition:opacity 1s 1.2s}
+.found .wish{opacity:1}
+.sr{position:absolute;left:22px;bottom:4px;opacity:0;font:inherit;font-size:14px;background:none;border:1px solid var(--gold);color:var(--gold);padding:2px 8px;pointer-events:none}
+.sr:focus-visible{opacity:1;pointer-events:auto}
+</style>
+</head>
+<body>
+<main class="sky" id="sky">
+  <canvas id="c" aria-hidden="true"></canvas>
+  <header>
+    <p class="kicker" id="kick">a star chart, for someone</p>
+    <h1 id="title">a constellation is missing.</h1>
+    <p class="sub" id="sub">join the stars to find it. start at the one that is pulsing, then follow the glow.</p>
+  </header>
+  <div class="foot">
+    <p class="line" id="line" aria-live="polite"></p>
+    <p class="wish">tap the sky to send up a wish</p>
+  </div>
+  <button class="sr" id="next" type="button">light the next star</button>
+</main>
+
+<script>
+/* ---------- make it yours ---------- */
+const CONFIG = {
+  herName: "Goldie",
+  // one word (or short phrase) appears for each star she joins. keep it to 10.
+  words: ["goldie,","you","are","the","brightest","thing","in","my","whole","sky."],
+  after: "visible from wherever i am, every single night."
+};
+
+const $=id=>document.getElementById(id);
+const sky=$('sky'), cv=$('c'), ctx=cv.getContext('2d');
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const name=CONFIG.herName||'you';
+$('kick').textContent='a star chart, for '+name.toLowerCase();
+const line=$('line'); CONFIG.words.forEach(w=>{ const s=document.createElement('span'); s.textContent=w; line.appendChild(s); });
+
+/* the shape, drawn star to star. a heart, slightly imperfect like a real constellation. */
+const SHAPE=[[0,.92],[-.56,.36],[-.92,-.14],[-.76,-.63],[-.36,-.84],[.02,-.44],[.4,-.8],[.8,-.6],[.9,-.12],[.52,.4]];
+const GREEK='αβγδεζηθικ';
+const N=SHAPE.length;
+let W=0,H=0,dpr=1,cx=0,cy=0,R=100;
+let stars=[], dust=[], segs=[], shooters=[];
+let cur=-1, closed=false, down=false, finger=null, closedAt=0;
+
+function layout(){
+  const r=sky.getBoundingClientRect(); W=r.width; H=r.height; dpr=Math.min(2,devicePixelRatio||1);
+  cv.width=W*dpr; cv.height=H*dpr;
+  cx=W/2; cy=H*.5; R=Math.min(W*.39,H*.235);
+  stars=SHAPE.map((p,i)=>({x:cx+p[0]*R,y:cy+p[1]*R,i}));
+  if(!dust.length) for(let i=0;i<170;i++) dust.push({u:Math.random(),v:Math.random(),r:.4+Math.random()*1.3,p:Math.random()*6.3,s:.4+Math.random()*1.6,g:Math.random()<.12});
+}
+const nextIndex=()=>cur<0?0:(cur+1)%N;
+
+function connect(){
+  if(closed) return;
+  const t=nextIndex(), now=performance.now();
+  if(cur>=0){ segs.push({a:cur,b:t,t0:now}); const sp=line.children[segs.length-1]; if(sp) sp.classList.add('on'); }
+  note(segs.length);
+  if(cur===N-1 && t===0){ finish(now); } else cur=t;
+}
+function finish(now){
+  closed=true; closedAt=now; finger=null;
+  sky.classList.add('found');
+  $('title').textContent=name;
+  const d=new Date();
+  $('kick').textContent='constellation · catalogued '+d.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}).toLowerCase();
+  $('sub').textContent=CONFIG.after;
+  $('next').textContent='send up a wish';
+  chord();
+  if(!reduce) for(let i=0;i<4;i++) setTimeout(()=>shoot(Math.random()*W*.7,Math.random()*H*.3),300+i*380);
+}
+function shoot(x,y){
+  const a=.5+Math.random()*.5, v=9+Math.random()*5;
+  shooters.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:1});
+}
+
+/* pointer */
+const at=e=>{ const r=sky.getBoundingClientRect(); return {x:e.clientX-r.left,y:e.clientY-r.top}; };
+function tryHit(p){
+  if(closed) return false;
+  const s=stars[nextIndex()];
+  if(Math.hypot(p.x-s.x,p.y-s.y)<Math.max(30,R*.22)){ connect(); return true; }
+  return false;
+}
+sky.addEventListener('pointerdown',e=>{
+  audio(); const p=at(e); down=true; finger=p;
+  if(closed){ shoot(p.x,p.y); note(3+((Math.random()*7)|0),.5); return; }
+  tryHit(p);
+});
+sky.addEventListener('pointermove',e=>{ if(!down) return; finger=at(e); tryHit(finger); });
+const up=()=>{ down=false; finger=null; audio(); };
+sky.addEventListener('pointerup',up); sky.addEventListener('pointercancel',up);
+$('next').addEventListener('click',()=>{ audio(); if(closed) shoot(W*.2,H*.15); else connect(); });
+
+/* sound: one soft bell per star, climbing a scale */
+let ac=null;
+function audio(){ try{ if(!ac){ const AC=window.AudioContext||window.webkitAudioContext; if(AC) ac=new AC(); } if(ac&&ac.state==='suspended') ac.resume(); }catch(e){} }
+const SCALE=[1,9/8,5/4,3/2,5/3,2,9/4,5/2,3,10/3,4];
+function bell(f,t,vol,len){
+  const o=ac.createOscillator(), o2=ac.createOscillator(), g=ac.createGain();
+  o.type='sine'; o.frequency.value=f; o2.type='sine'; o2.frequency.value=f*2.01;
+  const g2=ac.createGain(); g2.gain.value=.25; o2.connect(g2); g2.connect(g); o.connect(g); g.connect(ac.destination);
+  g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(vol,t+.012); g.gain.exponentialRampToValueAtTime(.0008,t+len);
+  o.start(t); o2.start(t); o.stop(t+len+.05); o2.stop(t+len+.05);
+}
+function note(i,vol){ if(!ac) return; try{ bell(294*SCALE[Math.min(i,SCALE.length-1)],ac.currentTime,(vol||1)*.16,1.5); }catch(e){} }
+function chord(){ if(!ac) return; try{ [1,5/4,3/2,2,5/2].forEach((r,k)=>bell(294*r,ac.currentTime+.25+k*.11,.11,2.8)); }catch(e){} }
+
+/* drawing */
+function sparkle(x,y,s,alpha){
+  ctx.save(); ctx.translate(x,y); ctx.globalAlpha=alpha;
+  const g=ctx.createRadialGradient(0,0,0,0,0,s*3.2); g.addColorStop(0,'rgba(246,220,151,.55)'); g.addColorStop(1,'rgba(246,220,151,0)');
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(0,0,s*3.2,0,6.3); ctx.fill();
+  ctx.fillStyle='#FBEBC0'; ctx.beginPath();
+  ctx.moveTo(0,-s*1.9); ctx.quadraticCurveTo(s*.22,-s*.22,s*1.9,0); ctx.quadraticCurveTo(s*.22,s*.22,0,s*1.9);
+  ctx.quadraticCurveTo(-s*.22,s*.22,-s*1.9,0); ctx.quadraticCurveTo(-s*.22,-s*.22,0,-s*1.9); ctx.fill();
+  ctx.restore();
+}
+function draw(now){
+  const t=now/1000, glow=closed?Math.min(1,(now-closedAt)/1600):0;
+  ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H);
+
+  // chart furniture: rings, hour lines, tick ring
+  ctx.strokeStyle='rgba(233,185,73,'+(.13+glow*.1)+')'; ctx.lineWidth=1;
+  [.55,1.05,1.5].forEach(k=>{ ctx.beginPath(); ctx.arc(cx,cy,R*k,0,6.3); ctx.stroke(); });
+  for(let i=0;i<12;i++){ const a=i/12*6.283+.26; ctx.beginPath(); ctx.moveTo(cx+Math.cos(a)*R*.55,cy+Math.sin(a)*R*.55); ctx.lineTo(cx+Math.cos(a)*R*1.5,cy+Math.sin(a)*R*1.5); ctx.stroke(); }
+  for(let i=0;i<72;i++){ const a=i/72*6.283, l=i%6?4:9; ctx.beginPath(); ctx.moveTo(cx+Math.cos(a)*R*1.5,cy+Math.sin(a)*R*1.5); ctx.lineTo(cx+Math.cos(a)*(R*1.5+l),cy+Math.sin(a)*(R*1.5+l)); ctx.stroke(); }
+
+  // field stars
+  for(const d of dust){
+    const tw=reduce?.7:(.55+.45*Math.sin(t*d.s+d.p));
+    ctx.globalAlpha=Math.min(1,tw*(.5+glow*.5)); ctx.fillStyle=d.g?'#F6DC97':'#DDE1FF';
+    ctx.beginPath(); ctx.arc(d.u*W,d.v*H,d.r*(1+glow*.35),0,6.3); ctx.fill();
+  }
+  ctx.globalAlpha=1;
+
+  // the finished shape glows
+  if(closed){
+    ctx.beginPath(); stars.forEach((s,i)=>i?ctx.lineTo(s.x,s.y):ctx.moveTo(s.x,s.y)); ctx.closePath();
+    ctx.fillStyle='rgba(233,185,73,'+(.09*glow*(reduce?1:(.8+.2*Math.sin(t*1.6))))+')'; ctx.fill();
+  }
+  // joined lines
+  ctx.lineCap='round'; ctx.strokeStyle='#E9B949'; ctx.lineWidth=1.8; ctx.shadowColor='rgba(246,220,151,.9)'; ctx.shadowBlur=10;
+  for(const s of segs){
+    const k=reduce?1:Math.min(1,(now-s.t0)/380), e=1-Math.pow(1-k,3), a=stars[s.a], b=stars[s.b];
+    ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(a.x+(b.x-a.x)*e,a.y+(b.y-a.y)*e); ctx.stroke();
+  }
+  ctx.shadowBlur=0;
+  // rubber band from the last star to her finger
+  if(!closed && cur>=0 && finger){
+    ctx.setLineDash([3,7]); ctx.strokeStyle='rgba(246,220,151,.7)'; ctx.lineWidth=1.3;
+    ctx.beginPath(); ctx.moveTo(stars[cur].x,stars[cur].y); ctx.lineTo(finger.x,finger.y); ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  // the stars themselves
+  const target=closed?-1:nextIndex(), litCount=closed?N:cur+1;
+  ctx.font='italic 15px "IM Fell English",Georgia,serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  for(const s of stars){
+    const lit=s.i<litCount, px=SHAPE[s.i][0], py=SHAPE[s.i][1], l=Math.hypot(px,py)||1;
+    if(lit) sparkle(s.x,s.y,5.2+(closed&&!reduce?Math.sin(t*2+s.i)*.9:0),1);
+    else{ ctx.fillStyle='#DDE1FF'; ctx.globalAlpha=.85; ctx.beginPath(); ctx.arc(s.x,s.y,2.6,0,6.3); ctx.fill(); ctx.globalAlpha=1; }
+    if(s.i===target){
+      const ph=reduce?.5:(t*1.1)%1;
+      ctx.strokeStyle='rgba(246,220,151,'+(1-ph)+')'; ctx.lineWidth=1.6; ctx.beginPath(); ctx.arc(s.x,s.y,8+ph*20,0,6.3); ctx.stroke();
+      ctx.strokeStyle='rgba(246,220,151,.9)'; ctx.beginPath(); ctx.arc(s.x,s.y,8,0,6.3); ctx.stroke();
+    }
+    ctx.fillStyle=lit?'rgba(246,220,151,.95)':'rgba(143,147,184,.8)';
+    if(s.i===5) ctx.fillText(GREEK[5],s.x,s.y+21);   // the dip of the heart: label sits inside, below the star
+    else ctx.fillText(GREEK[s.i],s.x+px/l*19,s.y+py/l*19);
+  }
+
+  // shooting stars
+  shooters=shooters.filter(s=>s.life>0&&s.x<W+80&&s.y<H+80);
+  for(const s of shooters){
+    s.x+=s.vx; s.y+=s.vy; s.life-=.014;
+    const g=ctx.createLinearGradient(s.x,s.y,s.x-s.vx*9,s.y-s.vy*9); g.addColorStop(0,'rgba(251,235,192,'+s.life+')'); g.addColorStop(1,'rgba(251,235,192,0)');
+    ctx.strokeStyle=g; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(s.x,s.y); ctx.lineTo(s.x-s.vx*9,s.y-s.vy*9); ctx.stroke();
+  }
+  requestAnimationFrame(draw);
+}
+
+addEventListener('resize',layout);
+layout(); requestAnimationFrame(draw);
+</script>
+</body>
+</html>
